@@ -39,6 +39,7 @@
         </div>
         <div class="stage"><div class="image-wrap" id="imageWrap">
           <img id="sheetView" alt="Two-ink proof" draggable="false">
+          <img id="releaseMask" alt="" draggable="false" hidden>
           <svg id="marks" aria-hidden="true"></svg>
         </div></div>
         <div class="row canvas-footer">
@@ -71,6 +72,24 @@
           <div class="coverage" id="coverageBar" role="img" aria-label="Ink coverage proportions"></div>
           <div class="coverage-grid" id="coverageGrid"></div>
           <p class="shift-summary" id="shiftSummary"></p>
+        </section>
+        <section class="panel" aria-labelledby="ordersTitle">
+          <div class="panel-heading"><h2 id="ordersTitle">Retouch orders</h2><span>WARM PLATE ±32</span></div>
+          <div class="order-form">
+            <label class="zone-label">Construction zone<select id="orderZone" aria-label="Construction zone"></select></label>
+            <label class="zone-label">Ink step<select id="orderDelta" aria-label="Ink step">
+              <option value="32">+32 · add warm ink</option>
+              <option value="-32">−32 · remove warm ink</option>
+            </select></label>
+          </div>
+          <div class="panel-buttons"><button class="primary" id="applyOrder">Apply order</button></div>
+          <div class="orders" id="ordersList"></div>
+          <div class="release">
+            <label class="zone-label">Release check zone<select id="releaseZone" aria-label="Release check zone"></select></label>
+            <div class="panel-buttons"><button class="secondary" id="checkRelease">Check release</button></div>
+            <p class="release-summary" id="releaseSummary" hidden></p>
+            <div class="release-proofs" id="releaseProofs"></div>
+          </div>
         </section>
         <section class="panel" aria-labelledby="archiveTitle">
           <div class="panel-heading"><h2 id="archiveTitle">Proof archive</h2></div>

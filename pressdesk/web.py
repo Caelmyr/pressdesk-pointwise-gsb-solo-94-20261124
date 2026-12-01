@@ -126,8 +126,31 @@ def create_app(root):
         if plate not in {"a", "b"}:
             raise Invalid("Choose plate A or B.")
         record, _ = context(sheet)
-        path = library.plate_paths(record)[plate == "b"]
+        if plate == "a" and "original" not in request.args:
+            path = library.warm_path(record)
+        else:
+            path = library.plate_paths(record)[plate == "b"]
         return image_response(path, f"separation-{plate}.png", "download" in request.args)
+
+    @desk.post("/sheets/<sheet>/orders")
+    def new_order(sheet):
+        payload = body()
+        return jsonify(library.apply_order(sheet, payload.get("revision"), payload.get("zone"),
+                                           payload.get("delta"))), 201
+
+    @desk.post("/sheets/<sheet>/orders/<order>/withdraw")
+    def withdraw_order(sheet, order):
+        payload = body()
+        return jsonify(library.withdraw_order(sheet, payload.get("revision"), order))
+
+    @desk.post("/sheets/<sheet>/release")
+    def release(sheet):
+        return jsonify(library.release_check(sheet, body().get("zone")))
+
+    @desk.post("/sheets/<sheet>/release-mask")
+    def release_mask(sheet):
+        data = library.release_mask(sheet, body().get("zone"))
+        return image_response(BytesIO(data), "release-mask.png")
 
     @desk.get("/sheets/<sheet>/photo.png")
     def get_photo(sheet):

@@ -11,7 +11,7 @@ const viewCopy = {
   photo: "Reference photo in sheet coordinates", difference: "Brightness shows the largest RGB channel difference",
 };
 const S = {sheet: null, sheets: [], settings: null, point: null, zone: "", report: null, reports: [],
-  view: "proof", tool: "", first: null, objectUrl: null, sequence: 0, pendingZone: null};
+  view: "proof", tool: "", first: null, objectUrl: null, maskUrl: null, sequence: 0, pendingZone: null};
 
 async function request(path, method = "GET", data) {
   const options = {method};
@@ -113,6 +113,95 @@ function showZones() {
   el("zoneSelect").replaceChildren(option("", "Whole sheet"),
     ...S.settings.zones.map(zone => option(zone.id, zone.name)));
   el("zoneSelect").value = S.zone;
+  el("orderZone").replaceChildren(...S.settings.zones.map(zone => option(zone.id, zone.name)));
+  el("releaseZone").replaceChildren(option("", "Whole sheet"),
+    ...S.settings.zones.map(zone => option(zone.id, zone.name)));
+  el("applyOrder").disabled = Boolean(S.report) || !S.settings.zones.length;
+}
+
+function clearRelease() {
+  if (S.maskUrl) URL.revokeObjectURL(S.maskUrl);
+  S.maskUrl = null;
+  el("releaseMask").hidden = true;
+  el("releaseMask").removeAttribute("src");
+  el("releaseSummary").hidden = true;
+  el("releaseProofs").replaceChildren();
+}
+
+function fmtDelta(value) {
+  return (value > 0 ? "+" : "−") + Math.abs(value);
+}
+
+function renderOrders() {
+  const orders = S.sheet.orders || [];
+  const frozen = Boolean(S.report);
+  const rows = orders.map(order => {
+    const row = document.createElement("div");
+    row.className = "order";
+    const head = document.createElement("div");
+    head.className = "order-head";
+    const title = document.createElement("b");
+    title.textContent = order.title;
+    const badge = document.createElement("span");
+    badge.className = "badge " + (order.status === "active" ? "ok" : "void");
+    badge.textContent = order.status === "active" ? "ACTIVE" : "WITHDRAWN";
+    head.append(title, badge);
+    const meta = document.createElement("div");
+    meta.className = "order-meta";
+    const [x0, y0, x1, y1] = order.zone.bounds;
+    meta.textContent = order.created_at.replace("T", " ").replace("+00:00", "Z") + " · " +
+      (x1 - x0) + "×" + (y1 - y0) + " px";
+    row.append(head, meta);
+    if (order.status === "active") {
+      const button = document.createElement("button");
+      button.className = "secondary";
+      button.textContent = "Withdraw order";
+      button.disabled = frozen;
+      button.onclick = action(async () => {
+        if (!confirm("Withdraw “" + order.title + "”? The warm plate is rebuilt without it; " +
+          "overlaps keep their signed color only where a valid proof covers them.")) return;
+        S.sheet = await request(route("/orders/" + order.id + "/withdraw"), "POST", {revision: S.sheet.revision});
+        S.settings = structuredClone(S.sheet.settings);
+        S.reports = await request(route("/reports"));
+        clearRelease();
+        showArchive();
+        await refresh();
+        const r = (S.sheet.orders.find(item => item.id === order.id) || {}).resolution;
+        status(r ? "Order withdrawn. " + r.reverted.toLocaleString() + " px reverted · " +
+          r.kept.toLocaleString() + " px kept by sign-off · " +
+          r.changed.toLocaleString() + " px changed unsigned." : "Order withdrawn.");
+      });
+      row.append(button);
+    } else if (order.resolution) {
+      const note = document.createElement("div");
+      note.className = "resolution";
+      const r = order.resolution;
+      const summary = document.createElement("div");
+      summary.append(document.createTextNode("Withdrawn " +
+        (order.withdrawn_at || "").replace("T", " ").replace("+00:00", "Z") + " · "));
+      const strong = document.createElement("b");
+      strong.textContent = r.reverted.toLocaleString() + " px reverted · " +
+        r.kept.toLocaleString() + " px kept by sign-off · " +
+        r.changed.toLocaleString() + " px changed unsigned";
+      summary.append(strong);
+      note.append(summary);
+      for (const keep of r.keeps) {
+        const line = document.createElement("div");
+        line.textContent = keep.pixels.toLocaleString() + " px keep the color signed in “" +
+          keep.proof_title + "”: " + keep.orders.join(" + ") + " now shifts them " +
+          fmtDelta(keep.actual) + " in fact, not " + fmtDelta(keep.nominal) + " as written.";
+        note.append(line);
+      }
+      if (r.changed) {
+        const line = document.createElement("div");
+        line.textContent = "The unsigned changes need a fresh sign-off — run a release check below.";
+        note.append(line);
+      }
+      row.append(note);
+    }
+    return row;
+  });
+  el("ordersList").replaceChildren(...rows);
 }
 
 function addLink(label, suffix) {
@@ -125,11 +214,12 @@ function addLink(label, suffix) {
 
 function showArchive() {
   el("reportSelect").replaceChildren(option("", "Live setup"),
-    ...S.reports.map(report => option(report.id, report.title)));
+    ...S.reports.map(report => option(report.id, report.title + (report.valid === false ? " (void)" : ""))));
   el("reportSelect").value = S.report?.id || "";
   el("downloads").replaceChildren();
   const note = S.report ? "report=" + S.report.id + "&" : "";
   addLink("Warm PNG", "/separation/a.png?" + note + "download");
+  if ((S.sheet.orders || []).length) addLink("Original warm PNG", "/separation/a.png?original&" + note + "download");
   addLink("Cool PNG", "/separation/b.png?" + note + "download");
   if (S.sheet.photo) addLink("Photo PNG", "/photo.png?" + note + "download");
   if (S.report) {
@@ -137,7 +227,10 @@ function showArchive() {
     addLink("Coverage CSV", "/reports/" + S.report.id + "/coverage.csv");
   }
   const frozen = Boolean(S.report);
-  fieldNames.concat(["apply", "saveSetup", "saveProof", "zoneTool", "addPhoto"]).forEach(id => { el(id).disabled = frozen; });
+  fieldNames.concat(["apply", "saveSetup", "saveProof", "zoneTool", "addPhoto",
+    "applyOrder", "checkRelease", "orderZone", "orderDelta", "releaseZone"]).forEach(id => { el(id).disabled = frozen; });
+  el("applyOrder").disabled = frozen || !S.settings.zones.length;
+  renderOrders();
 }
 
 function showMeasurement(data) {
@@ -241,6 +334,7 @@ async function openSheet(sheet, view = "proof") {
   el("empty").hidden = true;
   el("sheetSelect").value = sheet.id;
   S.reports = await request(route("/reports"));
+  clearRelease();
   settingsToFields();
   showZones();
   showViews();
@@ -310,6 +404,7 @@ el("saveSetup").onclick = action(async () => {
   const settings = readFields();
   S.sheet = await request(route("/settings"), "PUT", {revision: S.sheet.revision, settings});
   S.settings = structuredClone(S.sheet.settings);
+  clearRelease();
   await refresh();
   status("Setup saved.");
 });
@@ -356,6 +451,7 @@ el("saveProof").onclick = action(() => {
 });
 el("reportSelect").onchange = action(async () => {
   const key = el("reportSelect").value;
+  clearRelease();
   if (!key) {
     await openSheet(await request(route()), S.view);
     status("Live setup opened.");
@@ -376,6 +472,47 @@ el("reportSelect").onchange = action(async () => {
   status("Saved proof opened.");
 });
 el("addPhoto").onclick = () => openDialog("photoDialog");
+el("applyOrder").onclick = action(async () => {
+  const zone = el("orderZone").value;
+  if (!zone) throw new Error("Mark an inspection zone first, then choose it as the construction zone.");
+  S.sheet = await request(route("/orders"), "POST",
+    {revision: S.sheet.revision, zone, delta: Number(el("orderDelta").value)});
+  S.settings = structuredClone(S.sheet.settings);
+  S.reports = await request(route("/reports"));
+  clearRelease();
+  showArchive();
+  await refresh();
+  status("Order applied to the warm plate. Save a proof to sign off the verification zone.");
+});
+el("checkRelease").onclick = action(async () => {
+  const zone = el("releaseZone").value || null;
+  const [result, blob] = await Promise.all([
+    request(route("/release"), "POST", {zone}),
+    request(route("/release-mask"), "POST", {zone}),
+  ]);
+  if (S.maskUrl) URL.revokeObjectURL(S.maskUrl);
+  S.maskUrl = URL.createObjectURL(blob);
+  el("releaseMask").src = S.maskUrl;
+  el("releaseMask").hidden = false;
+  const summary = el("releaseSummary");
+  summary.hidden = false;
+  summary.classList.toggle("error", !result.releasable);
+  summary.textContent = result.releasable
+    ? "Release OK — all " + result.pixels.toLocaleString() + " px match a valid in-place signed color."
+    : "Hold — " + result.gaps.toLocaleString() + " of " + result.pixels.toLocaleString() +
+      " px lack a valid in-place signed color (red). Re-sign those blocks to close the gaps.";
+  const rows = result.proofs.map(proof => {
+    const row = document.createElement("div");
+    if (!proof.valid) {
+      row.className = "void";
+      row.textContent = "✕ " + proof.title + " — void: " + proof.valid_reason;
+    } else {
+      row.textContent = "✓ " + proof.title + " — covers " + proof.covers.toLocaleString() + " px here";
+    }
+    return row;
+  });
+  el("releaseProofs").replaceChildren(...rows);
+});
 document.querySelectorAll("dialog .close").forEach(button => {
   button.onclick = () => button.closest("dialog").close();
 });
@@ -401,6 +538,7 @@ submitForm("nameForm", async data => {
   const report = await request(route("/reports"), "POST", {revision: S.sheet.revision,
     settings: S.settings, point: S.point, zone: S.zone || null, title});
   S.reports = await request(route("/reports"));
+  clearRelease();
   showArchive();
   el("reportSelect").value = report.id;
   await el("reportSelect").onchange();

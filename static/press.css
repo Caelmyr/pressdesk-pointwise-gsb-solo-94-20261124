@@ -50,6 +50,7 @@ select{font-size:12px;max-width:min(100%,350px)}
 .image-wrap{position:relative;line-height:0;max-width:100%;max-height:63vh;border:1px solid #cfbc9d;box-shadow:0 2px 12px #50402a1b;touch-action:none}
 .image-wrap img{display:block;max-width:100%;height:auto;max-height:63vh;image-rendering:pixelated;object-fit:contain}
 .image-wrap svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#releaseMask{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;image-rendering:pixelated}
 .image-wrap.interactive{cursor:crosshair}
 .canvas-footer{padding:10px 14px}
 #viewHint{color:var(--muted);font-size:11px;text-align:right}
@@ -68,6 +69,26 @@ select{font-size:12px;max-width:min(100%,350px)}
 .coverage-grid div{display:flex;justify-content:space-between;gap:3px;font-size:11px}
 .coverage-grid i{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:4px}
 .shift-summary,.links{font-size:11px;color:var(--muted);margin:10px 0 0}
+.order-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.order-form .zone-label{margin-bottom:0}
+.orders{display:grid;gap:8px;margin-top:12px}
+.orders:empty{margin-top:0}
+.order{border:1px solid var(--line);border-radius:6px;padding:9px 10px;display:grid;gap:6px}
+.order-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.order-head b{font-size:12px;font-weight:700}
+.order-meta{font-size:10px;color:var(--muted)}
+.order .secondary{justify-self:start;padding:5px 9px;font-size:11px}
+.badge{font:650 9px ui-monospace,monospace;letter-spacing:.08em;padding:3px 7px;border-radius:99px;white-space:nowrap}
+.badge.ok{background:#e3ecdf;color:#2c5232}
+.badge.void{background:#f3e3dd;color:#8f2b21}
+.resolution{font-size:11px;color:var(--muted);line-height:1.5;border-top:1px dashed var(--line);padding-top:6px}
+.resolution b{color:#3e453c}
+.release{border-top:1px solid var(--line);margin-top:12px;padding-top:12px}
+.release-summary{font-size:12px;line-height:1.5;margin:10px 0 0;padding:8px 10px;border-radius:5px;background:#e7ebdf;color:#2c5232}
+.release-summary.error{background:#fae8e1;color:#8f2b21}
+.release-proofs{display:grid;gap:3px;margin-top:8px;font-size:11px;color:var(--muted)}
+.release-proofs:empty{margin-top:0}
+.release-proofs .void{color:#8f2b21}
 .links{display:flex;gap:6px 10px;flex-wrap:wrap}
 .links a{text-underline-offset:3px}
 .profile{padding:8px 14px 12px;border-top:1px solid var(--line)}

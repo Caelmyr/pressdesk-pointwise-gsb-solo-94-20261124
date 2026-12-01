@@ -47,6 +47,107 @@ def decode(raw, plate=False):
         raise Invalid("Choose an opaque grayscale PNG plate or an opaque PNG/JPEG proof photo.") from None
 
 
+def apply_delta(plate, bounds, delta):
+    """Return a copy of the plate shifted by one clamped ink step inside bounds."""
+    result = plate.copy()
+    x0, y0, x1, y1 = bounds
+    region = result[y0:y1, x0:x1].astype(np.int16) + delta
+    result[y0:y1, x0:x1] = np.clip(region, 0, 255)
+    return result
+
+
+def bounds_mask(shape, bounds):
+    mask = np.zeros(shape, dtype=bool)
+    x0, y0, x1, y1 = bounds
+    mask[y0:y1, x0:x1] = True
+    return mask
+
+
+def resolve_withdrawal(base, old, orders, withdrawn_seq, evidences):
+    """Rebuild the warm plate without one order.
+
+    Pixels only touched by the withdrawn order revert to the remaining intent.
+    Pixels where later active orders also worked keep their signed color when a
+    still-valid proof covers that exact color in place; otherwise the later
+    orders are replayed as written on the reverted base. Returns the new plate
+    and a resolution summary.
+    """
+    active = sorted((o for o in orders if o["status"] == "active"), key=lambda o: o["seq"])
+    earlier = [o for o in active if o["seq"] < withdrawn_seq]
+    later = [o for o in active if o["seq"] > withdrawn_seq]
+    intent = base.copy()
+    for order in earlier + later:
+        intent = apply_delta(intent, order["zone"]["bounds"], order["delta"])
+    input_plate = base.copy()
+    for order in earlier:
+        input_plate = apply_delta(input_plate, order["zone"]["bounds"], order["delta"])
+    later_mask = np.zeros(base.shape, dtype=bool)
+    for order in later:
+        later_mask |= bounds_mask(base.shape, order["zone"]["bounds"])
+    changed = intent != old
+    new = intent.copy()
+    remaining = changed & later_mask
+    reverted = int(np.count_nonzero(changed & ~later_mask))
+    order_bit = np.zeros(base.shape, dtype=np.int32)
+    for bit, order in enumerate(later):
+        order_bit[bounds_mask(base.shape, order["zone"]["bounds"])] |= 1 << bit
+    actual = old.astype(np.int16) - input_plate.astype(np.int16)
+    keeps = []
+    for evidence in evidences:
+        if not remaining.any():
+            break
+        x0, y0, x1, y1 = evidence["bounds"]
+        match = evidence["signed"] == old[y0:y1, x0:x1]
+        region = remaining[y0:y1, x0:x1] & match
+        if not region.any():
+            continue
+        keep = np.zeros(base.shape, dtype=bool)
+        keep[y0:y1, x0:x1] = region
+        new[keep] = old[keep]
+        remaining &= ~keep
+        for bits in np.unique(order_bit[keep]):
+            group = keep & (order_bit == bits)
+            involved = [later[i] for i in range(len(later)) if bits >> i & 1]
+            nominal = sum(order["delta"] for order in involved)
+            for delta in np.unique(actual[group]):
+                pixels = int(np.count_nonzero(group & (actual == delta)))
+                keeps.append({"proof": evidence["proof"]["id"], "proof_title": evidence["proof"]["title"],
+                              "orders": [order["title"] for order in involved],
+                              "actual": int(delta), "nominal": int(nominal), "pixels": pixels})
+    kept = sum(entry["pixels"] for entry in keeps)
+    resolution = {"reverted": reverted, "kept": kept,
+                  "changed": int(np.count_nonzero(remaining)), "keeps": keeps}
+    return new, resolution
+
+
+def release_coverage(warm, bounds, evidences):
+    """Mask of pixels inside bounds whose current warm ink is signed in place."""
+    covered = np.zeros(warm.shape, dtype=bool)
+    per_proof = []
+    x0, y0, x1, y1 = bounds
+    for evidence in evidences:
+        ex0, ey0, ex1, ey1 = evidence["bounds"]
+        ix0, iy0, ix1, iy1 = max(x0, ex0), max(y0, ey0), min(x1, ex1), min(y1, ey1)
+        if ix0 >= ix1 or iy0 >= iy1:
+            per_proof.append((evidence["proof"], 0))
+            continue
+        match = warm[iy0:iy1, ix0:ix1] == evidence["signed"][iy0 - ey0:iy1 - ey0, ix0 - ex0:ix1 - ex0]
+        covered[iy0:iy1, ix0:ix1] |= match
+        per_proof.append((evidence["proof"], int(np.count_nonzero(match))))
+    return covered, per_proof
+
+
+def release_overlay(shape, bounds, covered):
+    """Transparent sheet overlay: red where unsigned, faint green where signed."""
+    overlay = np.zeros((*shape, 4), dtype=np.uint8)
+    x0, y0, x1, y1 = bounds
+    region = overlay[y0:y1, x0:x1]
+    signed = covered[y0:y1, x0:x1]
+    region[signed] = [46, 140, 90, 60]
+    region[~signed] = [216, 48, 48, 170]
+    return overlay
+
+
 def translate(plate, dx, dy):
     """Move coverage in sheet coordinates, with unprinted paper outside the plate."""
     height, width = plate.shape
