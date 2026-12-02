@@ -6,6 +6,7 @@
   <title>PressDesk · Two-ink registration</title>
   <link rel="stylesheet" href="/static/press.css">
   <script src="/static/press.js" defer></script>
+  <script src="/static/rail.js" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -78,6 +79,20 @@
           <div class="panel-buttons"><button class="secondary" id="saveProof">Save proof</button><button class="secondary" id="addPhoto">Add proof photo</button></div>
           <div class="links" id="downloads"></div>
         </section>
+        <section class="panel rail-panel" aria-labelledby="railTitle" hidden>
+          <div class="panel-heading"><h2 id="railTitle">导轨单 · 机长工卡</h2><span>FRAME RAIL CARD</span></div>
+          <p class="rail-meta mono">三站走纸 0 / 40 / 80 mm · 原列 20 / 60 / 100 · 下限行23 上限行38 导轨行58 · 码值(码−40)/40 mm · 240=遮盖</p>
+          <div class="panel-buttons">
+            <button class="primary" id="railAnalyze">量纸路 · 核算导轨</button>
+          </div>
+          <div id="railResult" class="rail-result" hidden></div>
+          <label class="zone-label">已存导轨单<select id="railOrderSelect" aria-label="已存导轨单"></select></label>
+          <div class="panel-buttons">
+            <button class="secondary" id="railVerifyBtn">另拍实装照核验</button>
+            <input type="file" id="railVerifyFile" accept="image/png,image/jpeg" hidden>
+          </div>
+          <div id="railVerifyResult" class="rail-verify" hidden></div>
+        </section>
       </aside>
     </div>
   </main>
@@ -106,6 +121,15 @@
       <p>Use the same crop and pixel dimensions as the two separations.</p>
       <label>Photo<input type="file" name="photo" accept="image/png,image/jpeg" required></label>
       <div class="panel-buttons"><button type="submit" class="primary">Add photo</button><button class="secondary close" type="button">Cancel</button></div>
+      <p role="alert" class="form-error"></p>
+    </form>
+  </dialog>
+  <dialog id="railOrderDialog">
+    <form id="railOrderForm">
+      <h2>存机长导轨单</h2>
+      <p>原照、三站净空、实际锁位和直交口承诺将随原单保存。至少一个口可直交才可存。</p>
+      <label>工卡名称<input name="title" maxlength="90" placeholder="本批走纸导轨单"></label>
+      <div class="panel-buttons"><button type="submit" class="primary">用 Save proof 存原单</button><button class="secondary close" type="button">Cancel</button></div>
       <p role="alert" class="form-error"></p>
     </form>
   </dialog>

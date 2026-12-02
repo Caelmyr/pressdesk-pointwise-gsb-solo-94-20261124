@@ -14,7 +14,7 @@ from werkzeug.exceptions import NotFound
 
 from image_lab.validation import Conflict, Invalid
 
-from . import images
+from . import images, rails
 
 HEX = re.compile(r"#[0-9A-Fa-f]{6}")
 KEY = re.compile(r"[0-9a-f]{16}")
@@ -215,3 +215,85 @@ class Library:
                      "sheet": record, "zone": zone, "point": point}
             put(self.directory(sheet) / f"proof-{key}.json", proof)
             return proof
+
+
+class RailOrders:
+    """Persisted machine-frame guide-rail work orders and their return checks."""
+
+    def __init__(self, library):
+        self.library = library
+
+    def _path(self, sheet, key, suffix):
+        return self.library.directory(sheet) / f"rail-{key}.{suffix}"
+
+    def list(self, sheet):
+        rows = [read(path) for path in self.library.directory(sheet).glob("rail-*.json")
+                if ".verify-" not in path.name]
+        return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)
+
+    def order(self, sheet, key):
+        available_key(key)
+        return read(self._path(sheet, key, "json"))
+
+    def require_photo(self, record):
+        if not record.get("photo"):
+            raise Invalid("Add the run proof photo with the frame work card first.")
+        return self.library.photo_path(record)
+
+    def create(self, sheet, revision, title, analysis):
+        with self.library.lock:
+            record = self.library.sheet(sheet)
+            if integer(revision, 0, LIMIT, "Sheet revision") != record["revision"]:
+                raise Conflict("The sheet changed. Reopen it before saving the rail order.")
+            self.require_photo(record)
+            if analysis.get("status") != "ready":
+                raise Invalid("Only a rail order with at least one direct delivery mouth can be saved.")
+            key = uuid4().hex[:16]
+            order = {
+                "id": key,
+                "title": name(title, "Guide rail work order"),
+                "created_at": timestamp(),
+                "sheet_id": sheet,
+                "sheet_title": record["title"],
+                "sample_photo": {"sha256": record["photo"]["sha256"], "name": record["photo"]["name"]},
+                "geometry": {"stations_mm": [0, 40, 80], "columns": list(rails.STATION_COLUMNS),
+                             "lower_row": rails.LOWER_ROW, "upper_row": rails.UPPER_ROW,
+                             "rail_row": rails.RAIL_ROW, "code_covered": rails.CODE_COVERED},
+                "analysis": analysis,
+                "lock": analysis["lock"],
+                "commitments": analysis["commitments"],
+                "status": "open",
+                "verifications": [],
+            }
+            put(self._path(sheet, key, "json"), order)
+            return order
+
+    def save_verification(self, sheet, key, photo, verdict, label):
+        with self.library.lock:
+            order = self.order(sheet, key)
+            data = images.png(photo)
+            digest = sha256(data).hexdigest()
+            photo_path = self._path(sheet, key, f"verify-{digest}.png")
+            if not photo_path.exists():
+                write(photo_path, data)
+            record = {
+                "id": uuid4().hex[:16],
+                "created_at": timestamp(),
+                "photo_sha256": digest,
+                "photo_name": name(label, "Installed rail photo"),
+                "verdict": verdict,
+            }
+            order["verifications"].insert(0, record)
+            if verdict["status"] == "released":
+                order["status"] = "released"
+                order["released_at"] = record["created_at"]
+            put(self._path(sheet, key, "json"), order)
+            return order, record
+
+    def verification(self, sheet, key, verification_id):
+        available_key(verification_id)
+        order = self.order(sheet, key)
+        record = next((item for item in order["verifications"] if item["id"] == verification_id), None)
+        if record is None:
+            raise NotFound("That return-photo check could not be found.")
+        return order, record, self._path(sheet, key, f"verify-{record['photo_sha256']}.png")

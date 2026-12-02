@@ -9,7 +9,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from image_lab import create_app as create_preparation
 from image_lab.validation import Invalid
 
-from . import images, state
+from . import images, rails, state
 
 
 def body():
@@ -33,7 +33,21 @@ def image_response(data, name, download=False):
 def create_app(root):
     app = create_preparation(root / "prepare")
     library = state.Library(root)
+    rail_orders = state.RailOrders(library)
     desk = Blueprint("press", __name__, url_prefix="/press")
+
+    def card_error(error, code):
+        payload = {"error": str(error), "type": "card_reject" if code == 422
+                   else "card_pending" if code == 428 else "invalid"}
+        return jsonify(payload), code
+
+    @desk.errorhandler(rails.RejectCard)
+    def card_reject(error):
+        return card_error(error, 422)
+
+    @desk.errorhandler(rails.PendingCard)
+    def card_pending(error):
+        return card_error(error, 428)
 
     def context(sheet, report=None):
         report = report or request.args.get("report")
@@ -166,6 +180,42 @@ def create_app(root):
         writer.writerow([*data["classes"], data["new_paper"], data["changed"], data["pixels"]])
         return send_file(BytesIO(output.getvalue().encode()), mimetype="text/csv", as_attachment=True,
                          download_name="proof-coverage.csv", max_age=0)
+
+    @desk.get("/sheets/<sheet>/rail-analysis")
+    def rail_analysis(sheet):
+        record = library.sheet(sheet)
+        photo_path = rail_orders.require_photo(record)
+        photo = images.decode(photo_path.read_bytes())
+        return jsonify(rails.analyze_sample_photo(photo))
+
+    @desk.get("/sheets/<sheet>/rail-orders")
+    def list_rail_orders(sheet):
+        return jsonify(rail_orders.list(sheet))
+
+    @desk.post("/sheets/<sheet>/rail-orders")
+    def create_rail_order(sheet):
+        payload = body()
+        analysis = rails.analyze_sample_photo(
+            images.decode(rail_orders.require_photo(library.sheet(sheet)).read_bytes()))
+        order = rail_orders.create(sheet, payload.get("revision"), payload.get("title"), analysis)
+        return jsonify(order), 201
+
+    @desk.get("/sheets/<sheet>/rail-orders/<order>")
+    def get_rail_order(sheet, order):
+        return jsonify(rail_orders.order(sheet, order))
+
+    @desk.post("/sheets/<sheet>/rail-orders/<order>/verify")
+    def verify_rail(sheet, order):
+        photo, label = upload("photo")
+        existing = rail_orders.order(sheet, order)
+        verdict = rails.verify_install_photo(photo, existing)
+        updated, record = rail_orders.save_verification(sheet, order, photo, verdict, label)
+        return jsonify({"order": updated, "verification": record, "verdict": verdict}), 201
+
+    @desk.get("/sheets/<sheet>/rail-orders/<order>/verifications/<verification>/photo.png")
+    def verification_photo(sheet, order, verification):
+        _, record, path = rail_orders.verification(sheet, order, verification)
+        return image_response(path, f"rail-verify-{verification}.png", "download" in request.args)
 
     app.register_blueprint(desk)
     return app

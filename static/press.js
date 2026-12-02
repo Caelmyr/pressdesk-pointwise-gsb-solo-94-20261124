@@ -12,6 +12,7 @@ const viewCopy = {
 };
 const S = {sheet: null, sheets: [], settings: null, point: null, zone: "", report: null, reports: [],
   view: "proof", tool: "", first: null, objectUrl: null, sequence: 0, pendingZone: null};
+window.PressState = S;
 
 async function request(path, method = "GET", data) {
   const options = {method};
@@ -245,6 +246,7 @@ async function openSheet(sheet, view = "proof") {
   showZones();
   showViews();
   showArchive();
+  if (window.PressRail) await window.PressRail.loadRail(sheet.id);
   await refresh();
 }
 
@@ -411,7 +413,6 @@ submitForm("photoForm", async data => {
   await openSheet(sheet, "photo");
   status("Proof photo imported.");
 });
-
 action(async () => {
   await getSheets();
   if (!S.sheets.length) return;
