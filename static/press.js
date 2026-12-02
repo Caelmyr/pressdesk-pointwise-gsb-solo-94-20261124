@@ -11,7 +11,8 @@ const viewCopy = {
   photo: "Reference photo in sheet coordinates", difference: "Brightness shows the largest RGB channel difference",
 };
 const S = {sheet: null, sheets: [], settings: null, point: null, zone: "", report: null, reports: [],
-  view: "proof", tool: "", first: null, objectUrl: null, sequence: 0, pendingZone: null};
+  view: "proof", tool: "", first: null, objectUrl: null, sequence: 0, pendingZone: null,
+  order: null, orders: [], analysis: null};
 
 async function request(path, method = "GET", data) {
   const options = {method};
@@ -234,13 +235,21 @@ async function openSheet(sheet, view = "proof") {
   S.report = null;
   S.point = null;
   S.zone = "";
+  S.order = null;
+  S.analysis = null;
   setTool("");
   localStorage.setItem("pressdesk-sheet", sheet.id);
   el("dimensions").textContent = sheet.width + " × " + sheet.height + " px" + (sheet.synthetic ? " · SYNTHETIC" : "");
   el("workspace").hidden = false;
   el("empty").hidden = true;
   el("sheetSelect").value = sheet.id;
-  S.reports = await request(route("/reports"));
+  [S.reports, S.orders] = await Promise.all([request(route("/reports")), request(route("/screen-orders"))]);
+  el("orderSelect").replaceChildren(option("", "New reusable order"),
+    ...S.orders.map(order => option(order.id, order.title)));
+  el("screenResult").hidden = true;
+  el("verificationLog").replaceChildren();
+  el("saveOrder").disabled = true;
+  el("verifyOrder").disabled = true;
   settingsToFields();
   showZones();
   showViews();
@@ -421,3 +430,350 @@ action(async () => {
   localStorage.removeItem("pressdesk-open-photo");
   await openSheet(next, showPhoto ? "photo" : "proof");
 })(null);
+
+/* ---------- Reusable screen selection order (moiré beat analysis) ---------- */
+
+const ORDER_STATUS = {
+  issue: {label: "ORDER · PARTIAL", cls: "st-issue",
+    text: "One warm screen is selected. Bands marked keep reach at least 4 lines/mm; the others cannot be delivered."},
+  pending: {label: "SUPPLEMENT PROOF", cls: "st-pending",
+    text: "Both committable and failing realities remain possible. Reshoot before releasing."},
+  reject: {label: "REJECT", cls: "st-reject",
+    text: "The original proof cannot support this order. No screen may be released."},
+  pass: {label: "RELEASE", cls: "st-pass",
+    text: "The mounted screen explains the new proof and every committed band keeps its true beat."},
+};
+const TEACHING = {
+  left: {base: 170, codes: [170, 142, 210, 142, 170]},
+  right: {base: 170, codes: [170, 198, 210, 198, 170]},
+};
+
+function num(id) {
+  const value = Number(el(id).value);
+  if (!Number.isFinite(value)) throw new Error("Check " + el(id).labels[0].textContent.trim() + ".");
+  return value;
+}
+
+function parsePair(text, title) {
+  const parts = text.split(",").map(item => Number(item.trim()));
+  if (parts.length !== 2 || parts.some(value => !Number.isInteger(value) || value < 0)) {
+    throw new Error(title + " must be two non-negative pixel coordinates.");
+  }
+  return parts;
+}
+
+function orderConfig() {
+  return {
+    warm_range: [num("warmLow"), num("warmHigh")],
+    cool: {left: num("coolLeft"), right: num("coolRight")},
+  };
+}
+
+function orderGeometry() {
+  const firstX = num("sampleX0");
+  return {
+    rows: {left: num("rowLeft"), right: num("rowRight")},
+    columns: {base: num("baseX"), samples: [0, 1, 2, 3, 4].map(step => firstX + step)},
+    markers: {paper: parsePair(el("paperMarker").value, "Paper sample marker"),
+              camera: parsePair(el("cameraMarker").value, "Camera card marker")},
+  };
+}
+
+function bandInputs() {
+  const readings = {};
+  for (const side of ["left", "right"]) {
+    const base = Number(el(side + "Base").value);
+    const codes = [...el(side + "Codes").querySelectorAll("input")].map(input => Number(input.value));
+    if (!Number.isFinite(base) || codes.some(value => !Number.isFinite(value))) {
+      throw new Error("Fill every gray code for the " + side + " band; half codes are allowed.");
+    }
+    readings[side] = {base, codes};
+  }
+  return readings;
+}
+
+function renderBandInputs() {
+  const host = el("bandReadings");
+  host.replaceChildren();
+  for (const side of ["left", "right"]) {
+    const block = document.createElement("div");
+    block.className = "band-block " + side;
+    const heading = document.createElement("h3");
+    heading.textContent = side === "left" ? "Left band" : "Right band";
+    const base = document.createElement("label");
+    base.append("Gray base B (DN)");
+    const baseInput = document.createElement("input");
+    baseInput.id = side + "Base";
+    baseInput.type = "number";
+    baseInput.min = "0";
+    baseInput.max = "255";
+    baseInput.step = "0.5";
+    baseInput.value = TEACHING[side].base;
+    base.append(baseInput);
+    const codes = document.createElement("div");
+    codes.className = "code-row";
+    codes.id = side + "Codes";
+    for (let index = 0; index < 5; index += 1) {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "0";
+      input.max = "255";
+      input.step = "0.5";
+      input.value = TEACHING[side].codes[index];
+      input.setAttribute("aria-label", side + " band sample " + (index + 1));
+      codes.append(input);
+    }
+    block.append(heading, base, codes);
+    host.append(block);
+  }
+}
+
+function setReadings(readings) {
+  for (const side of ["left", "right"]) {
+    const band = readings[side];
+    el(side + "Base").value = band.base;
+    el(side + "Codes").querySelectorAll("input").forEach((input, index) => {
+      input.value = band.codes[index];
+    });
+  }
+}
+
+function renderAnalysis(analysis) {
+  S.analysis = analysis;
+  const box = el("screenResult");
+  box.hidden = false;
+  box.replaceChildren();
+  const meta = ORDER_STATUS[analysis.status] || ORDER_STATUS.pending;
+  const badge = document.createElement("p");
+  badge.className = "order-badge " + meta.cls;
+  badge.textContent = meta.label;
+  const note = document.createElement("p");
+  note.className = "order-note";
+  note.textContent = meta.text;
+  box.append(badge, note);
+  for (const reason of analysis.reasons || []) {
+    const line = document.createElement("p");
+    line.className = "order-reason";
+    line.textContent = "· " + reason;
+    box.append(line);
+  }
+  for (const side of ["left", "right"]) {
+    const band = analysis.bands[side];
+    const line = document.createElement("p");
+    line.className = "band-line";
+    if (band.status !== "ok") {
+      line.textContent = side.title() + " band: " + band.status + " — " + band.reasons.join(" ");
+    } else {
+      const fit = band.fits[0];
+      line.textContent = side.title() + " band: observed g=" + fit.g.toFixed(3) +
+        " cycles/sample · A=" + fit.amplitude.toFixed(1) + " DN · residual " +
+        fit.max_residual.toFixed(2) + " DN";
+    }
+    box.append(line);
+  }
+  if (analysis.chosen_warm !== undefined && analysis.chosen_warm !== null) {
+    const pick = document.createElement("p");
+    pick.className = "order-pick";
+    pick.textContent = "Mount warm screen " + analysis.chosen_warm + " lines/mm";
+    box.append(pick);
+    const commitment = document.createElement("p");
+    commitment.className = "order-commitment";
+    commitment.textContent = "Commitment — left: " +
+      (analysis.commitment.left === "keep" ? "keep (f ≥ 4)" : "cannot deliver") +
+      " · right: " + (analysis.commitment.right === "keep" ? "keep (f ≥ 4)" : "cannot deliver");
+    box.append(commitment);
+  }
+  if (analysis.common_screens && analysis.common_screens.length) {
+    const table = document.createElement("table");
+    table.className = "screen-table";
+    table.innerHTML = "<thead><tr><th>Warm</th><th>Left f</th><th>Left</th><th>Right f</th><th>Right</th></tr></thead>";
+    const body = document.createElement("tbody");
+    for (const row of analysis.common_screens) {
+      const tr = document.createElement("tr");
+      tr.innerHTML = "<td>" + row.warm + "</td><td>" + row.left_beat + "</td><td>" +
+        (row.left_delivers ? "keep" : "fail") + "</td><td>" + row.right_beat + "</td><td>" +
+        (row.right_delivers ? "keep" : "fail") + "</td>";
+      body.append(tr);
+    }
+    table.append(body);
+    box.append(table);
+  }
+  el("saveOrder").disabled = false;
+  el("verifyOrder").disabled = !S.order || analysis.status === "reject";
+}
+
+function fillOrderForm(order) {
+  el("orderTitle").value = order.title;
+  el("warmLow").value = order.config.warm_range[0];
+  el("warmHigh").value = order.config.warm_range[1];
+  el("coolLeft").value = order.config.cool.left;
+  el("coolRight").value = order.config.cool.right;
+  el("rowLeft").value = order.geometry.rows.left;
+  el("rowRight").value = order.geometry.rows.right;
+  el("baseX").value = order.geometry.columns.base;
+  el("sampleX0").value = order.geometry.columns.samples[0];
+  el("paperMarker").value = order.geometry.markers.paper.join(",");
+  el("cameraMarker").value = order.geometry.markers.camera.join(",");
+  setReadings(order.readings);
+  renderAnalysis(order.analysis);
+  renderVerificationLog(order);
+}
+
+function renderVerificationLog(order) {
+  const host = el("verificationLog");
+  host.replaceChildren();
+  for (const entry of order.verifications || []) {
+    const card = document.createElement("div");
+    card.className = "verify-card " + entry.verdict;
+    const head = document.createElement("b");
+    head.textContent = (ORDER_STATUS[entry.verdict]?.label || entry.verdict.toUpperCase()) +
+      " · warm " + entry.mounted_warm + " · " + entry.created_at.slice(0, 19).replace("T", " ");
+    card.append(head);
+    for (const reason of entry.reasons) {
+      const line = document.createElement("span");
+      line.textContent = "· " + reason;
+      card.append(line);
+    }
+    if (entry.marker_check) {
+      for (const [label, detail] of Object.entries(entry.marker_check)) {
+        const line = document.createElement("span");
+        line.textContent = label + " marker Δmax=" + detail.max_delta +
+          (detail.match ? " (match)" : " (MISMATCH)");
+        card.append(line);
+      }
+    }
+    host.append(card);
+  }
+}
+
+async function loadOrders() {
+  S.orders = await request(route("/screen-orders"));
+  el("orderSelect").replaceChildren(option("", "New reusable order"),
+    ...S.orders.map(order => option(order.id, order.title)));
+  el("orderSelect").value = S.order ? S.order.id : "";
+}
+
+el("analyzeOrder").onclick = action(async () => {
+  const payload = {...orderConfig(), readings: bandInputs()};
+  const analysis = await request(route("/screen-order/analyze"), "POST", payload);
+  renderAnalysis(analysis);
+  status("Screen order analyzed against the two original bands.");
+});
+
+el("fillTeaching").onclick = () => {
+  setReadings(TEACHING);
+  status("Teaching codes filled. Run the analysis.");
+};
+
+el("readPoints").onclick = action(async () => {
+  if (!S.sheet.photo) throw new Error("Add the proof photo before reading camera points.");
+  const geometry = orderGeometry();
+  const data = await request(route("/screen-order/read-points"), "POST", {geometry});
+  for (const side of ["left", "right"]) {
+    const row = geometry.rows[side];
+    const baseKey = geometry.columns.base + "," + row;
+    el(side + "Base").value = data[baseKey].gray;
+    el(side + "Codes").querySelectorAll("input").forEach((input, index) => {
+      const key = geometry.columns.samples[index] + "," + row;
+      input.value = data[key].gray;
+    });
+  }
+  status("Gray codes read from the current photo; marker RGB stored when the order is saved.");
+});
+
+el("saveOrder").onclick = action(async () => {
+  if (!S.analysis) throw new Error("Analyze the bands before saving the order.");
+  const geometry = orderGeometry();
+  const payload = {
+    revision: S.sheet.revision,
+    title: el("orderTitle").value.trim() || (S.order ? S.order.title : "Screen selection order"),
+    ...orderConfig(), geometry, readings: bandInputs(),
+  };
+  const order = await request(route("/screen-orders"), "POST", payload);
+  S.order = order;
+  await loadOrders();
+  el("orderSelect").value = order.id;
+  renderVerificationLog(order);
+  el("verifyOrder").disabled = order.status === "reject";
+  status("Proof order saved with the original plates, photo, warm screen and commitment. Reopen it from this sheet at any time.");
+});
+
+el("orderSelect").onchange = action(async () => {
+  const key = el("orderSelect").value;
+  if (!key) {
+    S.order = null;
+    S.analysis = null;
+    el("screenResult").hidden = true;
+    el("verificationLog").replaceChildren();
+    el("saveOrder").disabled = true;
+    el("verifyOrder").disabled = true;
+    return;
+  }
+  S.order = await request(route("/screen-orders/" + key));
+  fillOrderForm(S.order);
+  el("verifyOrder").disabled = S.order.status === "reject";
+  status("Saved screen order reopened.");
+});
+
+el("verifyOrder").onclick = action(() => {
+  if (!S.order) throw new Error("Save the screen order before verifying a new proof.");
+  if (!S.sheet.photo) throw new Error("Add the independent new proof photo first.");
+  const host = el("verifyBands");
+  host.replaceChildren();
+  el("verifyMounted").value = S.order.chosen_warm ?? S.order.mounted_warm ?? "";
+  for (const side of ["left", "right"]) {
+    const block = document.createElement("div");
+    block.className = "band-block " + side;
+    const heading = document.createElement("h3");
+    heading.textContent = side.title() + " band — new proof";
+    const base = document.createElement("label");
+    base.append("Gray base B");
+    const baseInput = document.createElement("input");
+    baseInput.type = "number";
+    baseInput.min = "0";
+    baseInput.max = "255";
+    baseInput.step = "0.5";
+    baseInput.id = "verify" + side + "Base";
+    baseInput.value = S.order.readings[side].base;
+    base.append(baseInput);
+    const codes = document.createElement("div");
+    codes.className = "code-row";
+    for (let index = 0; index < 5; index += 1) {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.min = "0";
+      input.max = "255";
+      input.step = "0.5";
+      input.value = S.order.readings[side].codes[index];
+      input.id = "verify" + side + index;
+      codes.append(input);
+    }
+    block.append(heading, base, codes);
+    host.append(block);
+  }
+  el("verifyDialog").querySelector(".form-error").textContent = "";
+  el("verifyDialog").showModal();
+});
+
+submitForm("verifyForm", async () => {
+  const readings = {};
+  for (const side of ["left", "right"]) {
+    const base = Number(el("verify" + side + "Base").value);
+    const codes = [0, 1, 2, 3, 4].map(index => Number(el("verify" + side + index).value));
+    if (!Number.isFinite(base) || codes.some(value => !Number.isFinite(value))) {
+      throw new Error("Fill every new-proof code for both bands.");
+    }
+    readings[side] = {base, codes};
+  }
+  const entry = await request(route("/screen-orders/" + S.order.id + "/verify"), "POST", {
+    mounted_warm: Number(el("verifyMounted").value), readings,
+  });
+  S.order = await request(route("/screen-orders/" + S.order.id));
+  renderVerificationLog(S.order);
+  renderAnalysis(entry.analysis);
+  el("verifyDialog").close();
+  status("Verification: " + (ORDER_STATUS[entry.verdict]?.label || entry.verdict) + ". " +
+    entry.reasons.join(" "));
+});
+
+renderBandInputs();

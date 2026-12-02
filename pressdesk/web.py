@@ -9,7 +9,7 @@ from flask import Blueprint, jsonify, render_template, request, send_file
 from image_lab import create_app as create_preparation
 from image_lab.validation import Invalid
 
-from . import images, state
+from . import images, screening, state
 
 
 def body():
@@ -166,6 +166,47 @@ def create_app(root):
         writer.writerow([*data["classes"], data["new_paper"], data["changed"], data["pixels"]])
         return send_file(BytesIO(output.getvalue().encode()), mimetype="text/csv", as_attachment=True,
                          download_name="proof-coverage.csv", max_age=0)
+
+    @desk.post("/sheets/<sheet>/screen-order/analyze")
+    def analyze_order(sheet):
+        record = library.sheet(sheet)
+        payload = body()
+        config = state.order_config(record, payload)
+        readings = state.order_readings(payload)
+        return jsonify(screening.analyze(config, readings))
+
+    @desk.get("/sheets/<sheet>/screen-orders")
+    def list_orders(sheet):
+        return jsonify(library.orders(sheet))
+
+    @desk.post("/sheets/<sheet>/screen-orders")
+    def save_order(sheet):
+        payload = body()
+        record = library.sheet(sheet)
+        config = state.order_config(record, payload)
+        geometry = state.order_geometry(record, payload)
+        readings = state.order_readings(payload)
+        analysis = screening.analyze(config, readings)
+        markers = library.marker_rgb(sheet, geometry) if record.get("photo") else None
+        return jsonify(library.save_order(sheet, payload.get("revision"), {
+            "title": payload.get("title"), "config": config, "geometry": geometry,
+            "readings": readings, "analysis": analysis, "markers": markers})), 201
+
+    @desk.get("/sheets/<sheet>/screen-orders/<order>")
+    def open_order(sheet, order):
+        return jsonify(library.order(sheet, order))
+
+    @desk.post("/sheets/<sheet>/screen-order/read-points")
+    def read_points(sheet):
+        record = library.sheet(sheet)
+        geometry = state.order_geometry(record, body())
+        return jsonify(library.read_photo_points(sheet, geometry))
+
+    @desk.post("/sheets/<sheet>/screen-orders/<order>/verify")
+    def verify_order(sheet, order):
+        payload = body()
+        entry = library.verify_order(sheet, order, payload)
+        return jsonify(entry), 201
 
     app.register_blueprint(desk)
     return app

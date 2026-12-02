@@ -78,6 +78,42 @@
           <div class="panel-buttons"><button class="secondary" id="saveProof">Save proof</button><button class="secondary" id="addPhoto">Add proof photo</button></div>
           <div class="links" id="downloads"></div>
         </section>
+        <section class="panel screen-panel" aria-labelledby="screenTitle">
+          <div class="panel-heading"><h2 id="screenTitle">Screen selection order</h2><span>MOIRÉ · LINES/MM</span></div>
+          <p class="panel-note">One warm screen for the whole plate. True beat f = |warm − cool|; a band is kept only when f ≥ 4 lines/mm. The camera folds frequencies above 4 cycles/sample, so the observed g is never the paper beat on its own.</p>
+          <label class="zone-label">Reusable order<select id="orderSelect" aria-label="Open saved screen order"></select></label>
+          <label class="zone-label">Order name<input id="orderTitle" type="text" maxlength="90" placeholder="Screen selection order"></label>
+          <div class="screen-grid">
+            <label>Warm low<input id="warmLow" type="number" min="0.1" step="0.1" value="8"></label>
+            <label>Warm high<input id="warmHigh" type="number" min="0.1" step="0.1" value="12"></label>
+            <label>Cool left<input id="coolLeft" type="number" min="0.1" step="0.1" value="7"></label>
+            <label>Cool right<input id="coolRight" type="number" min="0.1" step="0.1" value="13"></label>
+          </div>
+          <details class="geometry-details">
+            <summary>Camera card geometry</summary>
+            <div class="screen-grid">
+              <label>Left band row<input id="rowLeft" type="number" min="0" value="132"></label>
+              <label>Right band row<input id="rowRight" type="number" min="0" value="204"></label>
+              <label>Gray base x<input id="baseX" type="number" min="0" value="270"></label>
+              <label>First sample x<input id="sampleX0" type="number" min="0" value="298"></label>
+              <label>Paper marker x/y<input id="paperMarker" type="text" value="74,280"></label>
+              <label>Camera marker x/y<input id="cameraMarker" type="text" value="448,280"></label>
+            </div>
+            <p class="panel-note">Five equidistant samples at 1/8 mm, columns x … x+4. Markers are checked on every new proof.</p>
+          </details>
+          <div class="band-readings" id="bandReadings"></div>
+          <div class="panel-buttons">
+            <button class="secondary" id="readPoints">Read points on photo</button>
+            <button class="secondary" id="fillTeaching">Fill teaching codes</button>
+            <button class="primary" id="analyzeOrder">Analyze screen order</button>
+          </div>
+          <div id="screenResult" class="screen-result" hidden></div>
+          <div class="panel-buttons">
+            <button class="secondary" id="saveOrder" disabled>Save proof order</button>
+            <button class="secondary" id="verifyOrder" disabled>Verify new proof</button>
+          </div>
+          <div id="verificationLog" class="verification-log"></div>
+        </section>
       </aside>
     </div>
   </main>
@@ -106,6 +142,16 @@
       <p>Use the same crop and pixel dimensions as the two separations.</p>
       <label>Photo<input type="file" name="photo" accept="image/png,image/jpeg" required></label>
       <div class="panel-buttons"><button type="submit" class="primary">Add photo</button><button class="secondary close" type="button">Cancel</button></div>
+      <p role="alert" class="form-error"></p>
+    </form>
+  </dialog>
+  <dialog id="verifyDialog">
+    <form id="verifyForm">
+      <h2>Verify the mounted warm screen</h2>
+      <p>The new proof must use the same camera card geometry and marker points. Re-read both bands in place; half codes are allowed.</p>
+      <label>Mounted warm screen (lines/mm)<input name="mounted" id="verifyMounted" type="number" min="0.1" step="0.1" required></label>
+      <div id="verifyBands" class="verify-bands"></div>
+      <div class="panel-buttons"><button type="submit" class="primary">Run verification</button><button class="secondary close" type="button">Cancel</button></div>
       <p role="alert" class="form-error"></p>
     </form>
   </dialog>
